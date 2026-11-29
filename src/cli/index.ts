@@ -6,11 +6,13 @@ import { parseArgs } from 'node:util';
 import * as github from '@actions/github';
 import { emptyDataset, errorMessage, mergeDataset, parseDataset, type DatasetItem } from '../core';
 import { collectItems } from './export';
+import { evaluateMetrics, renderMetrics } from './metrics';
 import { prepareExamples, train } from './train';
 
 const USAGE = `Використання:
   npm run cli -- export --repo <owner/name> --pr <номер> [--pr <номер> ...] --out <файл.json>
   npm run cli -- train --dataset <файл.json> --out <weights.json> [--l2 <число>]
+  npm run cli -- metrics --dataset <файл.json> [--l2 <число>] [--threshold <число>]
 
 Токен GitHub береться з GITHUB_TOKEN, GH_TOKEN або з "gh auth token".`;
 
@@ -18,6 +20,7 @@ async function main(argv: string[]): Promise<void> {
   const [command, ...rest] = argv;
   if (command === 'export') return exportCommand(rest);
   if (command === 'train') return trainCommand(rest);
+  if (command === 'metrics') return metricsCommand(rest);
   console.log(USAGE);
   process.exitCode = command ? 1 : 0;
 }
@@ -46,6 +49,25 @@ async function trainCommand(args: string[]): Promise<void> {
   const top = Object.entries(result.weights.weights).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).slice(0, 10);
   for (const [feature, weight] of top) console.log(`  ${weight >= 0 ? '+' : ''}${weight.toFixed(3)}  ${feature}`);
   console.log(`Ваги записано у ${values.out}.`);
+}
+
+async function metricsCommand(args: string[]): Promise<void> {
+  const { values } = parseArgs({
+    args,
+    options: {
+      dataset: { type: 'string' },
+      l2: { type: 'string', default: '1' },
+      threshold: { type: 'string', default: '0.5' },
+    },
+  });
+  const l2 = Number(values.l2);
+  const threshold = Number(values.threshold);
+  if (!values.dataset || !Number.isFinite(l2) || l2 < 0 || !Number.isFinite(threshold) || threshold < 0 || threshold > 1) {
+    throw new Error(USAGE);
+  }
+
+  const dataset = parseDataset(await readFile(values.dataset, 'utf8'));
+  console.log(renderMetrics(evaluateMetrics(dataset, { l2, threshold })));
 }
 
 async function exportCommand(rest: string[]): Promise<void> {
